@@ -1,0 +1,97 @@
+PROJECT 3 - NETWORK AND DNS MONITORING
+Tools: Splunk Enterprise, Sysmon, Wireshark
+
+========================================
+1. NETWORK CONNECTION MONITORING
+========================================
+
+index=main sourcetype="XmlWinEventLog:Microsoft-Windows-Sysmon/Operational" "<EventID>3</EventID>"
+| rex field=_raw "<Data Name='Image'>(?<ProcessImage>[^<]+)"
+| rex field=_raw "<Data Name='DestinationIp'>(?<DestinationIP>[^<]+)"
+| rex field=_raw "<Data Name='DestinationPort'>(?<DestinationPort>[^<]+)"
+| rex field=_raw "<EventRecordID>(?<RecordID>[^<]+)"
+| dedup host RecordID
+| table _time host ProcessImage DestinationIP DestinationPort
+| sort -_time
+
+========================================
+2. DNS QUERY MONITORING
+========================================
+
+index=main sourcetype="XmlWinEventLog:Microsoft-Windows-Sysmon/Operational" "<EventID>22</EventID>"
+| rex field=_raw "<Data Name='Image'>(?<ProcessImage>[^<]+)"
+| rex field=_raw "<Data Name='QueryName'>(?<QueryName>[^<]+)"
+| rex field=_raw "<Data Name='QueryResults'>(?<QueryResults>[^<]+)"
+| rex field=_raw "<EventRecordID>(?<RecordID>[^<]+)"
+| dedup host RecordID
+| table _time host ProcessImage QueryName QueryResults
+| sort -_time
+
+========================================
+3. PROCESS GUID CORRELATION
+========================================
+
+index=main sourcetype="XmlWinEventLog:Microsoft-Windows-Sysmon/Operational"
+| rex field=_raw "<EventID>(?<EventID>[^<]+)"
+| rex field=_raw "<Data Name='ProcessGuid'>(?<ProcessGUID>[^<]+)"
+| rex field=_raw "<Data Name='Image'>(?<ProcessImage>[^<]+)"
+| rex field=_raw "<EventRecordID>(?<RecordID>[^<]+)"
+| search ProcessGUID="{REPLACE-WITH-PROCESS-GUID}"
+| dedup host RecordID
+| table _time EventID ProcessGUID ProcessImage RecordID
+| sort _time
+
+========================================
+4. NETWORK PORT BASELINE
+========================================
+
+index=main sourcetype="XmlWinEventLog:Microsoft-Windows-Sysmon/Operational" "<EventID>3</EventID>"
+| rex field=_raw "<Data Name='DestinationPort'>(?<DestinationPort>[^<]+)"
+| rex field=_raw "<Data Name='Protocol'>(?<Protocol>[^<]+)"
+| rex field=_raw "<EventRecordID>(?<RecordID>[^<]+)"
+| dedup host RecordID
+| stats count AS Connections by Protocol DestinationPort
+| sort -Connections
+
+========================================
+5. UNUSUAL NETWORK PORT DETECTION
+========================================
+
+index=main sourcetype="XmlWinEventLog:Microsoft-Windows-Sysmon/Operational" "<EventID>3</EventID>"
+| rex field=_raw "<Data Name='Image'>(?<ProcessImage>[^<]+)"
+| rex field=_raw "<Data Name='DestinationIp'>(?<DestinationIP>[^<]+)"
+| rex field=_raw "<Data Name='DestinationPort'>(?<DestinationPort>[^<]+)"
+| rex field=_raw "<Data Name='Protocol'>(?<Protocol>[^<]+)"
+| rex field=_raw "<Data Name='Initiated'>(?<Initiated>[^<]+)"
+| rex field=_raw "<EventRecordID>(?<RecordID>[^<]+)"
+| dedup host RecordID
+| where like(lower(ProcessImage), "%powershell.exe") OR like(lower(ProcessImage), "%pwsh.exe") OR like(lower(ProcessImage), "%curl.exe")
+| where Initiated="true" AND Protocol="tcp"
+| where NOT DestinationPort IN ("80","443")
+| table _time host RecordID ProcessImage DestinationIP DestinationPort
+| sort -_time
+
+========================================
+6. WIRESHARK AND SPLUNK CORRELATION
+========================================
+
+index=main sourcetype="XmlWinEventLog:Microsoft-Windows-Sysmon/Operational" "<EventID>3</EventID>"
+| rex field=_raw "<Data Name='Image'>(?<ProcessImage>[^<]+)"
+| rex field=_raw "<Data Name='SourcePort'>(?<SourcePort>[^<]+)"
+| rex field=_raw "<Data Name='DestinationPort'>(?<DestinationPort>[^<]+)"
+| rex field=_raw "<Data Name='DestinationIp'>(?<DestinationIP>[^<]+)"
+| rex field=_raw "<EventRecordID>(?<RecordID>[^<]+)"
+| dedup host RecordID
+| where SourcePort="51288" AND DestinationPort="8080"
+| table _time host ProcessImage SourcePort DestinationIP DestinationPort RecordID
+| sort -_time
+
+========================================
+DETECTION LIMITATIONS
+========================================
+
+- Duplicate events are removed using host and RecordID.
+- Unusual ports do not automatically indicate malicious activity.
+- Network visibility depends on the Sysmon configuration.
+- The simulated network connection was authorized lab activity.
+- Process GUID values must be updated for new investigations.
